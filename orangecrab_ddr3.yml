@@ -1,0 +1,38 @@
+#
+# LiteDRAM Configuration for OrangeCrab r0.2
+# DDR3: MT41K64M16 (128MB, x16)
+#
+# Copyright (c) 2024
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# Generate with:
+#   python3 -m litedram.gen --output-dir build/litedram orangecrab_ddr3.yml
+#
+
+{
+    # General ------------------------------------------------------------------
+    "device":  "LFE5U-25F-8BG381C",  # OrangeCrab FPGA device
+    "cpu":     None,                  # No CPU - standalone core
+    "memtype": "DDR3",                # DRAM type
+
+    # PHY ----------------------------------------------------------------------
+    "sdram_module":    "MT41K64M16",  # DDR3 module on OrangeCrab
+    "sdram_module_nb": 2,             # x16 = 2 byte groups (2 DQS pairs)
+    "sdram_rank_nb":   1,             # Single rank
+    "sdram_phy":       "ECP5DDRPHY",  # ECP5 DDR3 PHY
+
+    # Frequency ----------------------------------------------------------------
+    "input_clk_freq":   48e6,  # OrangeCrab oscillator (48MHz)
+    "sys_clk_freq":     48e6,  # System clock frequency
+    "init_clk_freq":    24e6,  # Init clock frequency
+
+    # Core ---------------------------------------------------------------------
+    "cmd_buffer_depth": 16,    # Depth of the command buffer
+
+    # User Ports ---------------------------------------------------------------
+    "user_ports": {
+        "wishbone_0" : {
+            "type": "wishbone",
+        },
+    },
+}

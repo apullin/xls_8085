@@ -2,6 +2,7 @@
 *.ir
 *.json
 *.asc
+build/
 
 # XLS-generated Verilog (regenerate with 'make verilog')
 i8085_core.v
