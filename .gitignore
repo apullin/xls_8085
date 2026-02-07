@@ -1,0 +1,11 @@
+# Build artifacts
+*.vvp
+*.vcd
+*.json
+*.asc
+*.bin
+
+# Editor
+*.swp
+*~
+.DS_Store
