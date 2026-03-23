@@ -1,7 +1,7 @@
-// benchmark_tb.v - Real software benchmarks for HP vs FSM comparison
+// benchmark_tb.v - Real software benchmarks for throughput-core comparison
 //
 // These tests run actual algorithms (not unit tests) to measure realistic
-// performance differences between the pipelined HP core and FSM core.
+// performance differences between throughput-oriented cores and the FSM core.
 //
 // Benchmark 1: Bubble Sort - Sort 8 bytes in memory
 // Benchmark 2: Division - 8-bit division via repeated subtraction
@@ -13,7 +13,11 @@
 
 `timescale 1ns / 1ps
 
+`ifdef USE_M8085
+module benchmark_m8085_tb;
+`else
 module benchmark_tb;
+`endif
 
     parameter CLK_PERIOD = 20;  // 50 MHz
 
@@ -51,8 +55,13 @@ module benchmark_tb;
     reg         tb_int_is_trap;
     wire        cpu_int_ack;
 
-    // DUT - Pipelined HP core
-    j8085_cpu cpu (
+`ifdef USE_M8085
+    // DUT - m8085 clean-sheet core
+    m8085_cpu cpu (
+`else
+    // DUT - n8085 throughput core
+    n8085_cpu cpu (
+`endif
         .clk(clk), .reset_n(reset_n),
         .bus_addr(bus_addr), .bus_data_out(bus_data_out),
         .bus_rd(bus_rd), .bus_wr(bus_wr),
@@ -76,7 +85,7 @@ module benchmark_tb;
     );
 
     // Memory
-    j8085_mem_sim mem (
+    n8085_mem_sim mem (
         .clk(clk), .reset_n(reset_n),
         .cpu_addr(bus_addr), .cpu_data_out(bus_data_out),
         .cpu_rd(bus_rd), .cpu_wr(bus_wr),
@@ -134,7 +143,11 @@ module benchmark_tb;
 
     // Main test sequence
     initial begin
-        $display("=== 8085 HP Core Benchmark Suite ===\n");
+`ifdef USE_M8085
+        $display("=== 8085 m8085 Benchmark Suite ===\n");
+`else
+        $display("=== 8085 n8085 Benchmark Suite ===\n");
+`endif
         $display("Running real software benchmarks to measure cycle efficiency.\n");
 
         // ════════════════════════════════════════════════════════════
@@ -609,9 +622,13 @@ module benchmark_tb;
         // Summary
         // ════════════════════════════════════════════════════════════
         $display("=== Benchmark Summary ===");
-        $display("Run this testbench with both HP and FSM cores to compare.");
-        $display("HP core: make bench_hp");
-        $display("FSM core: make bench_ref");
+        $display("Run this testbench with both n8085 and FSM cores to compare.");
+`ifdef USE_M8085
+        $display("m8085 core: make bench-m8085");
+`else
+        $display("n8085 core: make bench-n8085");
+`endif
+        $display("FSM core: make bench-i8085");
 
         $finish;
     end

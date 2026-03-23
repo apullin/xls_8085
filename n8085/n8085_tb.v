@@ -1,4 +1,4 @@
-// j8085_tb.v - Testbench for j8085 pipelined CPU core
+// n8085_tb.v - Testbench for n8085 pipelined CPU core
 //
 // Phase 1 tests:
 //   Test 1: NOP → HLT (basic pipeline flow)
@@ -69,7 +69,7 @@
 
 `timescale 1ns / 1ps
 
-module j8085_tb;
+module n8085_tb;
 
     parameter CLK_PERIOD = 20;  // 50 MHz for simulation
 
@@ -108,7 +108,7 @@ module j8085_tb;
     wire        cpu_int_ack;
 
     // ── DUT ────────────────────────────────────────────
-    j8085_cpu cpu (
+    n8085_cpu cpu (
         .clk(clk), .reset_n(reset_n),
         .bus_addr(bus_addr), .bus_data_out(bus_data_out),
         .bus_rd(bus_rd), .bus_wr(bus_wr),
@@ -132,7 +132,7 @@ module j8085_tb;
     );
 
     // ── Memory ─────────────────────────────────────────
-    j8085_mem_sim mem (
+    n8085_mem_sim mem (
         .clk(clk), .reset_n(reset_n),
         .cpu_addr(bus_addr), .cpu_data_out(bus_data_out),
         .cpu_rd(bus_rd), .cpu_wr(bus_wr),
@@ -225,7 +225,7 @@ module j8085_tb;
 
     // ── Test programs ──────────────────────────────────
     initial begin
-        $display("=== j8085 Pipeline Testbench (Phase 1-6) ===\n");
+        $display("=== n8085 Pipeline Testbench (Phase 1-6) ===\n");
         pass_count = 0;
         fail_count = 0;
 
@@ -1711,10 +1711,9 @@ module j8085_tb;
         check_reg("A", cpu.r_a, 8'h80);
         report(64);
 
-        // ── Test 65: POP then immediate register use (known bug) ──
-        // POP PSW writes A, but a following MOV D,A reads stale A
-        // because the multi-cycle completion and ID→EX transfer happen
-        // on the same clock edge (NBA hasn't propagated yet).
+        // ── Test 65: POP then immediate register use regression ──
+        // POP PSW writes A, and the immediately following MOV D,A must
+        // see the restored accumulator value.
         $display("\n--- Test 65: POP PSW; MOV D,A (multi-cycle forwarding) ---");
         test_passed = 1;
         // LXI SP,0100h; MVI A,42h; PUSH PSW; MVI A,00h; POP PSW; MOV D,A; HLT
@@ -1730,7 +1729,7 @@ module j8085_tb;
         check_reg("D", cpu.r_d, 8'h42);
         report(65);
 
-        // ── Test 66: POP B; MOV A,B (same bug, different register pair) ──
+        // ── Test 66: POP B; MOV A,B regression ────────────────────
         $display("\n--- Test 66: POP B; MOV A,B (multi-cycle forwarding) ---");
         test_passed = 1;
         // LXI SP,0100h; MVI B,99h; MVI C,88h; PUSH B; MVI B,00h; POP B; MOV A,B; HLT

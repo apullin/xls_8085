@@ -1,4 +1,4 @@
-// j8085_cpu.v - 3-stage pipelined 8085-compatible CPU core
+// n8085_cpu.v - 3-stage pipelined 8085-compatible CPU core
 //
 // Pipeline: FETCH (IF) → DECODE/READ (ID) → EXECUTE/WRITEBACK (EX)
 //
@@ -18,7 +18,7 @@
 
 `timescale 1ns / 1ps
 
-module j8085_cpu (
+module n8085_cpu (
     input  wire        clk,
     input  wire        reset_n,
 
@@ -154,6 +154,10 @@ module j8085_cpu (
     wire        dec_is_stc, dec_is_cmc, dec_is_cma;
     wire        dec_is_sta, dec_is_lda, dec_is_shld, dec_is_lhld;
     wire        dec_is_stax, dec_is_ldax;
+    wire        dec_is_dsub, dec_is_arhl, dec_is_rdel;
+    wire        dec_is_ldhi, dec_is_ldsi;
+    wire        dec_is_shlx, dec_is_lhlx;
+    wire        dec_is_rstv, dec_is_jnx5, dec_is_jx5;
 
     // ================================================================
     // STAGE 1: FETCH (IF)
@@ -222,7 +226,7 @@ module j8085_cpu (
     reg [7:0]  id_byte3;
 
     // Decoder instance (operates on id_opcode)
-    j8085_decode decode (
+    n8085_decode decode (
         .opcode          (id_opcode),
         .inst_len        (dec_inst_len),
         .alu_op          (dec_alu_op),
@@ -411,7 +415,7 @@ module j8085_cpu (
     wire [7:0]  alu_result;
     wire [6:0]  alu_flags_out;
 
-    j8085_alu alu (
+    n8085_alu alu (
         .alu_op    (ex_alu_op),
         .operand_a (ex_operand_a),
         .operand_b (alu_opb_final),
@@ -434,6 +438,18 @@ module j8085_cpu (
     assign ex_flags_masked[0] = ex_is_stc ? 1'b1 :
                                 ex_is_cmc ? ~r_flags[0] :
                                 ex_flag_mask[0] ? alu_flags_out[0] : r_flags[0];
+
+    // POP/POP PSW complete in EX phase 2 and update state outside the normal
+    // single-destination writeback path, so expose the restored high byte/PSW
+    // through the WB bypass for the next ID consumer.
+    wire        ex_pop_wb_valid = ex_valid && ex_completing && ex_is_pop;
+    wire [2:0]  ex_pop_wb_dst_sel = (ex_rp_sel == 2'b00) ? 3'd0 :
+                                    (ex_rp_sel == 2'b01) ? 3'd2 :
+                                    (ex_rp_sel == 2'b10) ? 3'd4 : 3'd7;
+    wire [6:0]  ex_pop_flags = {ex_stack_lo[1], ex_stack_lo[5],  // V, X5
+                                ex_stack_lo[7], ex_stack_lo[6],  // S, Z
+                                ex_stack_lo[4], ex_stack_lo[2],  // AC, P
+                                ex_stack_lo[0]};                 // CY
 
     // ── Writeback bypass register (1-cycle delayed EX result) ──
     // Covers the case where EX finishes on cycle N but ID doesn't start
@@ -547,8 +563,11 @@ module j8085_cpu (
         id_flush = 1'b0;
         ex_stall = 1'b0;
 
-        // EX stalls when multi-cycle instruction hasn't completed
-        if (ex_valid && ex_is_multicycle && !ex_completing)
+        // EX stalls when multi-cycle instruction hasn't completed.
+        // POP/POP PSW update architectural state on the completion edge, so
+        // hold ID for one extra cycle and let the following instruction see
+        // the updated registers/flags from the register file.
+        if (ex_valid && ex_is_multicycle && (!ex_completing || ex_is_pop))
             ex_stall = 1'b1;
 
         // IF stalls if EX holds memory port
@@ -736,6 +755,10 @@ module j8085_cpu (
                 wb_valid <= 1'b1;
                 wb_dst_sel <= ex_dst_sel;
                 wb_result <= ex_result;
+            end else if (ex_pop_wb_valid) begin
+                wb_valid <= 1'b1;
+                wb_dst_sel <= ex_pop_wb_dst_sel;
+                wb_result <= bus_data_in;
             end else if (id_valid) begin
                 // Consumer entered ID — WB has been read, safe to clear
                 wb_valid <= 1'b0;
@@ -743,6 +766,9 @@ module j8085_cpu (
             if (ex_flags_ready) begin
                 wb_writes_flags <= 1'b1;
                 wb_flags <= ex_flags_masked;
+            end else if (ex_pop_wb_valid && ex_rp_sel == 2'b11) begin
+                wb_writes_flags <= 1'b1;
+                wb_flags <= ex_pop_flags;
             end else if (id_valid) begin
                 wb_writes_flags <= 1'b0;
             end

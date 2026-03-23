@@ -1,10 +1,14 @@
-// i8085_compare_tb.v - Cycle count comparison testbench for i8085_cpu (old FSM design)
-// Runs the same test programs as j8085_tb.v tests 1-46 and reports cycle counts.
-// Skips interrupt tests (47-49) and bank reg test (50) for fair comparison.
+// i8085_compare_tb.v - Cycle count comparison testbench for i8085-family cores
+// Runs the comparable n8085 test programs and reports cycle counts.
+// Skips interrupt timing behavior and focuses on architectural compatibility.
 
 `timescale 1ns / 1ps
 
+`ifdef USE_M8085_COMPARE
 module i8085_compare_tb;
+`else
+module i8085_compare_tb;
+`endif
 
     parameter CLK_PERIOD = 20;
 
@@ -31,8 +35,12 @@ module i8085_compare_tb;
     wire [7:0]  io_port, io_data_out;
     wire        io_rd, io_wr;
 
-    // ── DUT: old i8085_cpu ───────────────────────────────
+    // ── DUT ──────────────────────────────────────────────
+`ifdef USE_M8085_COMPARE
+    m8085_cpu cpu (
+`else
     i8085_cpu cpu (
+`endif
         .clk(clk), .reset_n(reset_n),
         .bus_addr(bus_addr), .bus_data_out(bus_data_out),
         .bus_rd(bus_rd), .bus_wr(bus_wr),
@@ -55,8 +63,16 @@ module i8085_compare_tb;
         .rst75_pending(cpu_rst75_pending), .sod(cpu_sod)
     );
 
+`ifdef USE_M8085_COMPARE
+    wire cpu_internal_carry = cpu.r_flags[0];
+    wire cpu_internal_v     = cpu.r_flags[6];
+`else
+    wire cpu_internal_carry = cpu.f_carry;
+    wire cpu_internal_v     = cpu.f_v;
+`endif
+
     // ── Memory ──────────────────────────────────────────
-    j8085_mem_sim mem (
+    n8085_mem_sim mem (
         .clk(clk), .reset_n(reset_n),
         .cpu_addr(bus_addr), .cpu_data_out(bus_data_out),
         .cpu_rd(bus_rd), .cpu_wr(bus_wr),
@@ -137,7 +153,11 @@ module i8085_compare_tb;
 
     // ── Tests ───────────────────────────────────────────
     initial begin
+`ifdef USE_M8085_COMPARE
+        $display("=== m8085 comparison run ===");
+`else
         $display("=== i8085_cpu (old FSM) comparison run ===");
+`endif
         pass_count = 0;
         fail_count = 0;
 
@@ -646,7 +666,7 @@ module i8085_compare_tb;
         wait_halt_or_timeout(100);
         check_reg("H", cpu_h, 8'h12);
         check_reg("L", cpu_l, 8'h00);
-        if (cpu.f_carry !== 1'b0) begin
+        if (cpu_internal_carry !== 1'b0) begin
             $display("  FAIL: CY should be 0"); test_passed = 0;
         end else $display("  OK:   CY = 0");
         report(47);
@@ -663,7 +683,7 @@ module i8085_compare_tb;
         wait_halt_or_timeout(100);
         check_reg("H", cpu_h, 8'hFF);
         check_reg("L", cpu_l, 8'hF0);
-        if (cpu.f_carry !== 1'b1) begin
+        if (cpu_internal_carry !== 1'b1) begin
             $display("  FAIL: CY should be 1"); test_passed = 0;
         end else $display("  OK:   CY = 1");
         report(48);
@@ -679,7 +699,7 @@ module i8085_compare_tb;
         wait_halt_or_timeout(100);
         check_reg("H", cpu_h, 8'hC0);
         check_reg("L", cpu_l, 8'h00);
-        if (cpu.f_carry !== 1'b0) begin
+        if (cpu_internal_carry !== 1'b0) begin
             $display("  FAIL: CY should be 0"); test_passed = 0;
         end else $display("  OK:   CY = 0");
         report(49);
@@ -695,7 +715,7 @@ module i8085_compare_tb;
         wait_halt_or_timeout(100);
         check_reg("H", cpu_h, 8'h00);
         check_reg("L", cpu_l, 8'h00);
-        if (cpu.f_carry !== 1'b1) begin
+        if (cpu_internal_carry !== 1'b1) begin
             $display("  FAIL: CY should be 1"); test_passed = 0;
         end else $display("  OK:   CY = 1");
         report(50);
@@ -711,10 +731,10 @@ module i8085_compare_tb;
         wait_halt_or_timeout(100);
         check_reg("D", cpu_d, 8'h00);
         check_reg("E", cpu_e, 8'h03);
-        if (cpu.f_carry !== 1'b1) begin
+        if (cpu_internal_carry !== 1'b1) begin
             $display("  FAIL: CY should be 1"); test_passed = 0;
         end else $display("  OK:   CY = 1");
-        if (cpu.f_v !== 1'b1) begin
+        if (cpu_internal_v !== 1'b1) begin
             $display("  FAIL: V should be 1"); test_passed = 0;
         end else $display("  OK:   V = 1");
         report(51);
@@ -852,13 +872,51 @@ module i8085_compare_tb;
         mem.ram[5] = 16'h0076;   // 76 00
         reset_cpu;
         wait_halt_or_timeout(200);
-        if (cpu.f_v !== 1'b1) begin
+        if (cpu_internal_v !== 1'b1) begin
             $display("  FAIL: V should be 1"); test_passed = 0;
         end else $display("  OK:   V = 1");
         check_reg("A", cpu_a, 8'h80);
         report(60);
 
+        // ── Test 61: POP PSW; MOV D,A regression ──────────
+        $display("\n--- Test 61: POP PSW; MOV D,A ---");
+        clear_mem;
+        // LXI SP,0100h; MVI A,42h; PUSH PSW; MVI A,00h; POP PSW; MOV D,A; HLT
+        mem.ram[0] = 16'h0031;   // 31 00
+        mem.ram[1] = 16'h3E01;   // 01 3E
+        mem.ram[2] = 16'hF542;   // 42 F5
+        mem.ram[3] = 16'h003E;   // 3E 00
+        mem.ram[4] = 16'h57F1;   // F1 57
+        mem.ram[5] = 16'h0076;   // 76 00
+        reset_cpu;
+        wait_halt_or_timeout(200);
+        check_reg("A", cpu_a, 8'h42);
+        check_reg("D", cpu_d, 8'h42);
+        report(61);
+
+        // ── Test 62: POP B; MOV A,B regression ────────────
+        $display("\n--- Test 62: POP B; MOV A,B ---");
+        clear_mem;
+        // LXI SP,0100h; MVI B,99h; MVI C,88h; PUSH B; MVI B,00h; POP B; MOV A,B; HLT
+        mem.ram[0] = 16'h0031;   // 31 00
+        mem.ram[1] = 16'h0601;   // 01 06
+        mem.ram[2] = 16'h0E99;   // 99 0E
+        mem.ram[3] = 16'hC588;   // 88 C5
+        mem.ram[4] = 16'h0006;   // 06 00
+        mem.ram[5] = 16'h78C1;   // C1 78
+        mem.ram[6] = 16'h0076;   // 76 00
+        reset_cpu;
+        wait_halt_or_timeout(200);
+        check_reg("A", cpu_a, 8'h99);
+        check_reg("B", cpu_b, 8'h99);
+        check_reg("C", cpu_c, 8'h88);
+        report(62);
+
+`ifdef USE_M8085_COMPARE
+        $display("=== m8085: %0d PASS, %0d FAIL ===", pass_count, fail_count);
+`else
         $display("=== Old i8085: %0d PASS, %0d FAIL ===", pass_count, fail_count);
+`endif
         $finish;
     end
 

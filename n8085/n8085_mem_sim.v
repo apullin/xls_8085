@@ -1,4 +1,4 @@
-// j8085_mem_sim.v - Behavioral 64KB memory for j8085 testbench
+// n8085_mem_sim.v - Behavioral 64KB memory for n8085 testbench
 // Models iCE40 SPRAM timing: 16-bit wide, 1-cycle registered read
 //
 // Interface matches memory_controller CPU-side protocol:
@@ -8,7 +8,7 @@
 
 `timescale 1ns / 1ps
 
-module j8085_mem_sim (
+module n8085_mem_sim (
     input  wire        clk,
     input  wire        reset_n,
 

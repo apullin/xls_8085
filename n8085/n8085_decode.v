@@ -1,4 +1,4 @@
-// j8085_decode.v - Combinational instruction decoder for j8085 pipeline
+// n8085_decode.v - Combinational instruction decoder for n8085 pipeline
 //
 // Decodes 8085 opcode byte into pipeline control signals.
 // All outputs are combinational (valid same cycle as opcode input).
@@ -8,7 +8,7 @@
 
 `timescale 1ns / 1ps
 
-module j8085_decode (
+module n8085_decode (
     input  wire [7:0]  opcode,
 
     // Instruction length (1, 2, or 3 bytes)
@@ -106,7 +106,7 @@ module j8085_decode (
     output reg         is_jx5            // Jump if X5
 );
 
-    // ALU operation codes (must match j8085_alu.v)
+    // ALU operation codes (must match n8085_alu.v)
     localparam ALU_ADD  = 4'd0;
     localparam ALU_ADC  = 4'd1;
     localparam ALU_SUB  = 4'd2;

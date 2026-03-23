@@ -34,7 +34,7 @@ The original core, generated from [Google XLS](https://google.github.io/xls/) DS
 - RIM/SIM instructions with interrupt masks
 - Serial I/O (SID/SOD)
 - ROM/RAM bank registers via I/O ports
-- **60 tests passing**
+- **62 tests passing**
 
 | File | Description |
 |------|-------------|
@@ -42,9 +42,9 @@ The original core, generated from [Google XLS](https://google.github.io/xls/) DS
 | `i8085/i8085_cpu.v` | 16-state FSM: fetch, decode, execute, memory sequencing (~630 lines) |
 | `i8085/i8085_decode.v` | Instruction length and memory access classifier |
 
-### j8085 -- Pipelined Core (`j8085/`)
+### n8085 -- Experimental Throughput Core (`n8085/`)
 
-A 3-stage pipelined reimplementation for improved throughput. ~1.2x faster than the FSM core on typical workloads, at the cost of ~23% more LUTs.
+An experimental 3-stage pipelined reimplementation for throughput work. It is binary-compatible with `i8085`, but it is the line where more aggressive microarchitectural changes are expected to land.
 
 ```
  IF Stage          ID Stage              EX Stage
@@ -61,13 +61,31 @@ A 3-stage pipelined reimplementation for improved throughput. ~1.2x faster than 
 - Data forwarding (EX &rarr; ID) to reduce stalls
 - Branch condition evaluation in ID stage (single-cycle branch resolution)
 - Multi-cycle memory ops for SHLX (2-phase write), LHLX (3-phase read)
-- **64 tests passing**
+- **66 tests passing**
 
 | File | Description |
 |------|-------------|
-| `j8085/j8085_cpu.v` | 3-stage pipelined CPU (~1200 lines) |
-| `j8085/j8085_alu.v` | 8-bit ALU with overflow detection (~200 lines) |
-| `j8085/j8085_decode.v` | Combinational decoder: 10 undoc + all standard ops (~500 lines) |
+| `n8085/n8085_cpu.v` | 3-stage pipelined CPU (~1200 lines) |
+| `n8085/n8085_alu.v` | 8-bit ALU with overflow detection (~200 lines) |
+| `n8085/n8085_decode.v` | Combinational decoder: 10 undoc + all standard ops (~500 lines) |
+
+### m8085 -- Clean-Sheet Performance Core (`m8085/`)
+
+The next blank-page core. This line starts from stricter timing-oriented rules than `n8085`: registered stage boundaries, no same-cycle EX-to-ID forwarding, no same-cycle memory-result forwarding, and explicit stalls first. The current revision now runs the full ISA, including the undocumented instruction set exercised in this repo, by pairing a 4-byte buffered frontend with the mature XLS-derived execute semantics and a tiny loop-target restart buffer for hot backward branches.
+
+- Same top-level CPU interface as the other cores
+- Binary-compatibility target, not cycle-accuracy target
+- `DESIGN_SPEC.md` captures the architectural constraints and phase plan
+- Full compare coverage currently passes the repo's broad architectural suite, including the undocumented opcodes already covered by `i8085`
+- Still measured as a distinct core: `make test-m8085`, `make test-m8085-compare`, `make bench-m8085`, `make synth-m8085`, `make perf-summary-m8085`
+
+```bash
+make test-m8085
+make test-m8085-compare
+make bench-m8085
+make synth-m8085
+make perf-summary-m8085
+```
 
 ### Undocumented 8085 Instructions
 
@@ -172,22 +190,37 @@ See `doc/README_MCU.md` for the full peripheral register map.
 ## Running Tests
 
 ```bash
-# j8085 pipelined core (64 tests)
-cd j8085
-iverilog -o j8085_test j8085_cpu.v j8085_decode.v j8085_alu.v j8085_mem_sim.v j8085_tb.v
-vvp j8085_test
+# m8085 smoke tests
+iverilog -o m8085_test m8085/m8085_tb.v m8085/m8085_cpu.v m8085/m8085_decode.v \
+    m8085/m8085_alu.v i8085/i8085_core_parity_opt.v i8085/i8085_decode.v \
+    n8085/n8085_mem_sim.v
+vvp m8085_test
 
-# i8085 FSM core (60 tests, uses j8085 memory sim)
+# n8085 pipelined core (66 tests)
+cd n8085
+iverilog -o n8085_test n8085_cpu.v n8085_decode.v n8085_alu.v n8085_mem_sim.v n8085_tb.v
+vvp n8085_test
+
+# i8085 FSM core (62 tests, uses n8085 memory sim)
 iverilog -o i8085_test i8085/i8085_cpu.v i8085/i8085_core_parity_opt.v \
-    i8085/i8085_decode.v j8085/j8085_mem_sim.v j8085/i8085_compare_tb.v
+    i8085/i8085_decode.v n8085/n8085_mem_sim.v n8085/i8085_compare_tb.v
 vvp i8085_test
+```
+
+## Measuring Core Fmax
+
+```bash
+make synth-n8085
+make synth-i8085
+make synth-summary
+make perf-summary
 ```
 
 ## Repository Structure
 
 ```
 i8085/          FSM-based CPU core (active)
-j8085/          Pipelined CPU core + testbenches (active)
+n8085/          Experimental throughput CPU core + testbenches (active)
 shared/         Memory subsystem (SPI cache, memory controller)
 mcu/            MCU system integration (i8085sg, i8085sv, peripherals)
 test/           System-level testbenches (blinky, timing)

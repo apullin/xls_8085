@@ -1,7 +1,7 @@
 // benchmark_fsm_tb.v - Real software benchmarks for FSM core
 //
 // Same benchmarks as benchmark_tb.v but using the original FSM i8085_cpu.
-// Compare cycle counts between HP and FSM cores for realistic speedup data.
+// Compare cycle counts between n8085 and FSM cores for realistic speedup data.
 
 `timescale 1ns / 1ps
 
@@ -57,7 +57,7 @@ module benchmark_fsm_tb;
     );
 
     // Memory
-    j8085_mem_sim mem (
+    n8085_mem_sim mem (
         .clk(clk), .reset_n(reset_n),
         .cpu_addr(bus_addr), .cpu_data_out(bus_data_out),
         .cpu_rd(bus_rd), .cpu_wr(bus_wr),

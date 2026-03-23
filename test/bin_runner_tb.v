@@ -1,4 +1,4 @@
-// bin_runner_tb.v - Run flat binary programs on i8085 or j8085 cores
+// bin_runner_tb.v - Run flat binary programs on i8085 or n8085 cores
 //
 // Loads a 64KB binary image and runs to HLT, reporting cycle count.
 // Binary format: flat image starting at address 0x0000.
@@ -9,7 +9,11 @@
 //
 // Usage:
 //   iverilog -g2012 -DBIN_FILE=\"path/to/program.hex\" \
-//       -DCORE=j8085 test/bin_runner_tb.v j8085/*.v
+//       test/bin_runner_tb.v n8085/*.v
+//   iverilog -g2012 -DUSE_M8085 -DBIN_FILE=\"path/to/program.hex\" \
+//       test/bin_runner_tb.v m8085/*.v n8085/n8085_mem_sim.v
+//   iverilog -g2012 -DUSE_I8085 -DBIN_FILE=\"path/to/program.hex\" \
+//       test/bin_runner_tb.v i8085/*.v
 //   vvp a.out
 //
 // Convert .bin to .hex:
@@ -96,8 +100,10 @@ module bin_runner_tb;
     // ── DUT ─────────────────────────────────────────────────
 `ifdef USE_I8085
     i8085_cpu cpu (
+`elsif USE_M8085
+    m8085_cpu cpu (
 `else
-    j8085_cpu cpu (
+    n8085_cpu cpu (
 `endif
         .clk(clk), .reset_n(reset_n),
         .bus_addr(bus_addr), .bus_data_out(bus_data_out),
