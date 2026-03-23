@@ -71,7 +71,7 @@ An experimental 3-stage pipelined reimplementation for throughput work. It is bi
 
 ### m8085 -- Clean-Sheet Performance Core (`m8085/`)
 
-The next blank-page core. This line starts from stricter timing-oriented rules than `n8085`: registered stage boundaries, no same-cycle EX-to-ID forwarding, no same-cycle memory-result forwarding, and explicit stalls first. The current revision now runs the full ISA, including the undocumented instruction set exercised in this repo, by pairing a 4-byte buffered frontend with the mature XLS-derived execute semantics and a tiny loop-target restart buffer for hot backward branches.
+The next blank-page core. This line starts from stricter timing-oriented rules than `n8085`: registered stage boundaries, no same-cycle EX-to-ID forwarding, no same-cycle memory-result forwarding, and explicit stalls first. The current revision now runs the full ISA, including the undocumented instruction set exercised in this repo, by pairing a 6-byte buffered frontend with the mature XLS-derived execute semantics and a tiny loop-target restart buffer for hot backward branches. That wider window is deliberate: it is large enough to cover the short branch-heavy loop bodies that dominate a lot of 8080/8085 code, so the core can keep more useful bytes resident across loop restarts instead of immediately re-fetching them.
 
 - Same top-level CPU interface as the other cores
 - Binary-compatibility target, not cycle-accuracy target
