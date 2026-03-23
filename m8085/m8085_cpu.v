@@ -84,7 +84,7 @@ module m8085_cpu (
 
     reg [7:0] illegal_opcode;
 
-    reg [7:0]  if_buf0, if_buf1, if_buf2, if_buf3, if_buf4, if_buf5;
+    reg [7:0]  if_buf0, if_buf1, if_buf2, if_buf3, if_buf4, if_buf5, if_buf6;
     reg [2:0]  if_count;
     reg [15:0] if_consume_pc;
     reg [15:0] if_fetch_addr;
@@ -97,7 +97,7 @@ module m8085_cpu (
     reg        loop_buf_capture;
     reg [15:0] loop_buf_tag;
     reg [2:0]  loop_buf_count;
-    reg [7:0]  loop_buf0, loop_buf1, loop_buf2, loop_buf3, loop_buf4, loop_buf5;
+    reg [7:0]  loop_buf0, loop_buf1, loop_buf2, loop_buf3, loop_buf4, loop_buf5, loop_buf6;
 
     reg        ex_valid;
     reg [15:0] ex_pc;
@@ -193,7 +193,7 @@ module m8085_cpu (
     wire if_have_full_inst = (if_count != 0) && (if_count >= {1'b0, if_inst_len});
     wire issue_now = !r_halted && !ex_valid && !fetch_req_active && !fetch_pending &&
                      !bus_ready && if_have_full_inst;
-    wire if_can_refill = (if_count < 3'd6) || if_have_full_inst;
+    wire if_can_refill = (if_count < 3'd7) || if_have_full_inst;
 
     wire ex_needs_first_read = ex_needs_hl_read | ex_needs_bc_read | ex_needs_de_read |
                                ex_needs_direct_read | ex_needs_stack_read;
@@ -320,6 +320,7 @@ module m8085_cpu (
             if_buf3 <= 8'h00;
             if_buf4 <= 8'h00;
             if_buf5 <= 8'h00;
+            if_buf6 <= 8'h00;
             if_count <= 3'd0;
             if_consume_pc <= 16'h0000;
             if_fetch_addr <= 16'h0000;
@@ -334,6 +335,7 @@ module m8085_cpu (
             loop_buf3 <= 8'h00;
             loop_buf4 <= 8'h00;
             loop_buf5 <= 8'h00;
+            loop_buf6 <= 8'h00;
 
             ex_valid <= 1'b0;
             ex_pc <= 16'h0000;
@@ -378,9 +380,10 @@ module m8085_cpu (
                     3'd2: if_buf2 <= bus_data_in;
                     3'd3: if_buf3 <= bus_data_in;
                     3'd4: if_buf4 <= bus_data_in;
-                    default: if_buf5 <= bus_data_in;
+                    3'd5: if_buf5 <= bus_data_in;
+                    default: if_buf6 <= bus_data_in;
                 endcase
-                if (if_count != 3'd6)
+                if (if_count != 3'd7)
                     if_count <= if_count + 3'd1;
                 if (loop_buf_capture) begin
                     if (if_fetch_addr == (loop_buf_tag + {14'h0000, loop_buf_count})) begin
@@ -390,10 +393,11 @@ module m8085_cpu (
                             3'd2: loop_buf2 <= bus_data_in;
                             3'd3: loop_buf3 <= bus_data_in;
                             3'd4: loop_buf4 <= bus_data_in;
-                            default: loop_buf5 <= bus_data_in;
+                            3'd5: loop_buf5 <= bus_data_in;
+                            default: loop_buf6 <= bus_data_in;
                         endcase
-                        if (loop_buf_count == 3'd5) begin
-                            loop_buf_count <= 3'd6;
+                        if (loop_buf_count == 3'd6) begin
+                            loop_buf_count <= 3'd7;
                             loop_buf_capture <= 1'b0;
                         end else begin
                             loop_buf_count <= loop_buf_count + 3'd1;
@@ -496,6 +500,7 @@ module m8085_cpu (
                             if_buf3 <= 8'h00;
                             if_buf4 <= 8'h00;
                             if_buf5 <= 8'h00;
+                            if_buf6 <= 8'h00;
                             if_consume_pc <= next_pc;
                             fetch_req_active <= 1'b0;
                             fetch_pending <= 1'b0;
@@ -507,9 +512,10 @@ module m8085_cpu (
                                 if_buf3 <= loop_buf3;
                                 if_buf4 <= loop_buf4;
                                 if_buf5 <= loop_buf5;
+                                if_buf6 <= loop_buf6;
                                 if_count <= loop_buf_count;
                                 if_fetch_addr <= next_pc + {14'h0000, loop_buf_count};
-                                loop_buf_capture <= (loop_buf_count != 3'd6);
+                                loop_buf_capture <= (loop_buf_count != 3'd7);
                             end else begin
                                 if_count <= 3'd0;
                                 if_fetch_addr <= next_pc;
@@ -595,7 +601,8 @@ module m8085_cpu (
                         if_buf2 <= if_buf3;
                         if_buf3 <= if_buf4;
                         if_buf4 <= if_buf5;
-                        if_buf5 <= 8'h00;
+                        if_buf5 <= if_buf6;
+                        if_buf6 <= 8'h00;
                         if_count <= if_count - 3'd1;
                     end
                     2'd2: begin
@@ -603,17 +610,19 @@ module m8085_cpu (
                         if_buf1 <= if_buf3;
                         if_buf2 <= if_buf4;
                         if_buf3 <= if_buf5;
-                        if_buf4 <= 8'h00;
+                        if_buf4 <= if_buf6;
                         if_buf5 <= 8'h00;
+                        if_buf6 <= 8'h00;
                         if_count <= if_count - 3'd2;
                     end
                     default: begin
                         if_buf0 <= if_buf3;
                         if_buf1 <= if_buf4;
                         if_buf2 <= if_buf5;
-                        if_buf3 <= 8'h00;
+                        if_buf3 <= if_buf6;
                         if_buf4 <= 8'h00;
                         if_buf5 <= 8'h00;
+                        if_buf6 <= 8'h00;
                         if_count <= if_count - 3'd3;
                     end
                 endcase

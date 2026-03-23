@@ -51,7 +51,7 @@ The current `m8085` direction is a simple buffered front-end plus a strictly reg
    - commit at the stage boundary
    - branch resolution here, with front-end flush on taken branches
 
-This is intentionally conservative. The current executable revision keeps that frontend/retire discipline, but reuses the existing XLS-derived execute semantics so the full ISA is available while the new frontend is measured and refined. It currently uses a 6-byte frontend buffer plus a tiny loop-target restart buffer for backward branches, aimed at cutting fetch restart bubbles in the small loops that dominate 8085 code. In practice that means the frontend can retain whole short loop bodies, including the 5-byte and 6-byte instruction n-grams that show up frequently in hand-written 8080/8085 assembly.
+This is intentionally conservative. The current executable revision keeps that frontend/retire discipline, but reuses the existing XLS-derived execute semantics so the full ISA is available while the new frontend is measured and refined. It currently uses a 7-byte frontend buffer plus a tiny loop-target restart buffer for backward branches, aimed at cutting fetch restart bubbles in the small loops that dominate 8085 code. In practice that means the frontend can retain whole short loop bodies, including the 5-byte through 7-byte instruction n-grams that show up frequently in hand-written 8080/8085 assembly.
 
 ## Explicit Anti-Goals For Rev 0
 
