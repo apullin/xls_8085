@@ -191,6 +191,14 @@ module m8085_cpu (
     wire        core_io_wr      = core_out[0];
 
     wire if_have_full_inst = (if_count != 0) && (if_count >= {1'b0, if_inst_len});
+    wire issue_now = !r_halted && !ex_valid && !fetch_req_active && !fetch_pending &&
+                     !bus_ready && if_have_full_inst;
+    wire [2:0] if_count_after_issue =
+        (if_inst_len == 2'd1) ? (if_count - 3'd1) :
+        (if_inst_len == 2'd2) ? (if_count - 3'd2) :
+                                (if_count - 3'd3);
+    wire if_has_fetch_room = issue_now ? (if_count_after_issue < 3'd6) :
+                                         (if_count < 3'd6);
 
     wire ex_needs_first_read = ex_needs_hl_read | ex_needs_bc_read | ex_needs_de_read |
                                ex_needs_direct_read | ex_needs_stack_read;
@@ -571,8 +579,7 @@ module m8085_cpu (
                 endcase
             end
 
-            if (!r_halted && !ex_valid && !fetch_req_active && !fetch_pending &&
-                !bus_ready && if_have_full_inst) begin
+            if (issue_now) begin
                 ex_valid <= 1'b1;
                 ex_pc <= if_consume_pc;
                 ex_next_pc <= if_consume_pc + {14'h0000, if_inst_len};
@@ -619,7 +626,7 @@ module m8085_cpu (
             end
 
             if (!r_halted && !ex_valid && !fetch_req_active && !fetch_pending &&
-                !bus_ready && (if_count < 3'd6)) begin
+                !bus_ready && if_has_fetch_room) begin
                 bus_addr <= if_fetch_addr;
                 bus_rd <= 1'b1;
                 fetch_req_active <= 1'b1;
