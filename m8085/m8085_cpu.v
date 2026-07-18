@@ -91,13 +91,16 @@ module m8085_cpu (
     reg        fetch_req_active;
     reg        fetch_pending;
 
-    // Tiny loop target buffer: caches the first few bytes at a hot
-    // backward branch target so the frontend can restart without
+    // Tiny loop target buffers: cache the first few bytes at hot
+    // backward branch targets so the frontend can restart without
     // paying the full refetch bubble every iteration.
     reg        loop_buf_capture;
-    reg [15:0] loop_buf_tag;
-    reg [2:0]  loop_buf_count;
-    reg [7:0]  loop_buf0, loop_buf1, loop_buf2, loop_buf3, loop_buf4, loop_buf5;
+    reg        loop_buf_capture_way;
+    reg        loop_buf_victim_way;
+    reg [15:0] loop_tag0, loop_tag1;
+    reg [2:0]  loop_count0, loop_count1;
+    reg [7:0]  loop0_buf0, loop0_buf1, loop0_buf2, loop0_buf3, loop0_buf4, loop0_buf5;
+    reg [7:0]  loop1_buf0, loop1_buf1, loop1_buf2, loop1_buf3, loop1_buf4, loop1_buf5;
 
     reg        ex_valid;
     reg [15:0] ex_pc;
@@ -221,7 +224,11 @@ module m8085_cpu (
     wire ex_is_double_mem_write = (ex_opcode == 8'h22) || (ex_opcode == 8'hD9);
     wire ex_pc_redirect = (next_pc != ex_next_pc);
     wire ex_backward_redirect = ex_pc_redirect && (next_pc < ex_pc);
-    wire loop_buf_hit = (loop_buf_count != 3'd0) && (loop_buf_tag == next_pc);
+    wire loop_buf_hit0 = (loop_count0 != 3'd0) && (loop_tag0 == next_pc);
+    wire loop_buf_hit1 = (loop_count1 != 3'd0) && (loop_tag1 == next_pc);
+    wire loop_buf_hit = loop_buf_hit0 || loop_buf_hit1;
+    wire loop_buf_hit_way = !loop_buf_hit0 && loop_buf_hit1;
+    wire [2:0] loop_buf_hit_count = loop_buf_hit0 ? loop_count0 : loop_count1;
     wire unused_inputs = int_req ^ int_vector[0] ^ int_is_trap;
 
     assign stack_wr_addr = r_stack_wr_addr;
@@ -331,14 +338,24 @@ module m8085_cpu (
             fetch_req_active <= 1'b0;
             fetch_pending <= 1'b0;
             loop_buf_capture <= 1'b0;
-            loop_buf_tag <= 16'h0000;
-            loop_buf_count <= 3'd0;
-            loop_buf0 <= 8'h00;
-            loop_buf1 <= 8'h00;
-            loop_buf2 <= 8'h00;
-            loop_buf3 <= 8'h00;
-            loop_buf4 <= 8'h00;
-            loop_buf5 <= 8'h00;
+            loop_buf_capture_way <= 1'b0;
+            loop_buf_victim_way <= 1'b0;
+            loop_tag0 <= 16'h0000;
+            loop_tag1 <= 16'h0000;
+            loop_count0 <= 3'd0;
+            loop_count1 <= 3'd0;
+            loop0_buf0 <= 8'h00;
+            loop0_buf1 <= 8'h00;
+            loop0_buf2 <= 8'h00;
+            loop0_buf3 <= 8'h00;
+            loop0_buf4 <= 8'h00;
+            loop0_buf5 <= 8'h00;
+            loop1_buf0 <= 8'h00;
+            loop1_buf1 <= 8'h00;
+            loop1_buf2 <= 8'h00;
+            loop1_buf3 <= 8'h00;
+            loop1_buf4 <= 8'h00;
+            loop1_buf5 <= 8'h00;
 
             ex_valid <= 1'b0;
             ex_pc <= 16'h0000;
@@ -388,23 +405,44 @@ module m8085_cpu (
                 if (if_count != 3'd6)
                     if_count <= if_count + 3'd1;
                 if (loop_buf_capture) begin
-                    if (if_fetch_addr == (loop_buf_tag + {14'h0000, loop_buf_count})) begin
-                        case (loop_buf_count)
-                            3'd0: loop_buf0 <= bus_data_in;
-                            3'd1: loop_buf1 <= bus_data_in;
-                            3'd2: loop_buf2 <= bus_data_in;
-                            3'd3: loop_buf3 <= bus_data_in;
-                            3'd4: loop_buf4 <= bus_data_in;
-                            default: loop_buf5 <= bus_data_in;
-                        endcase
-                        if (loop_buf_count == 3'd5) begin
-                            loop_buf_count <= 3'd6;
-                            loop_buf_capture <= 1'b0;
+                    if (!loop_buf_capture_way) begin
+                        if (if_fetch_addr == (loop_tag0 + {14'h0000, loop_count0})) begin
+                            case (loop_count0)
+                                3'd0: loop0_buf0 <= bus_data_in;
+                                3'd1: loop0_buf1 <= bus_data_in;
+                                3'd2: loop0_buf2 <= bus_data_in;
+                                3'd3: loop0_buf3 <= bus_data_in;
+                                3'd4: loop0_buf4 <= bus_data_in;
+                                default: loop0_buf5 <= bus_data_in;
+                            endcase
+                            if (loop_count0 == 3'd5) begin
+                                loop_count0 <= 3'd6;
+                                loop_buf_capture <= 1'b0;
+                            end else begin
+                                loop_count0 <= loop_count0 + 3'd1;
+                            end
                         end else begin
-                            loop_buf_count <= loop_buf_count + 3'd1;
+                            loop_buf_capture <= 1'b0;
                         end
                     end else begin
-                        loop_buf_capture <= 1'b0;
+                        if (if_fetch_addr == (loop_tag1 + {14'h0000, loop_count1})) begin
+                            case (loop_count1)
+                                3'd0: loop1_buf0 <= bus_data_in;
+                                3'd1: loop1_buf1 <= bus_data_in;
+                                3'd2: loop1_buf2 <= bus_data_in;
+                                3'd3: loop1_buf3 <= bus_data_in;
+                                3'd4: loop1_buf4 <= bus_data_in;
+                                default: loop1_buf5 <= bus_data_in;
+                            endcase
+                            if (loop_count1 == 3'd5) begin
+                                loop_count1 <= 3'd6;
+                                loop_buf_capture <= 1'b0;
+                            end else begin
+                                loop_count1 <= loop_count1 + 3'd1;
+                            end
+                        end else begin
+                            loop_buf_capture <= 1'b0;
+                        end
                     end
                 end
                 if_fetch_addr <= if_fetch_addr + 16'd1;
@@ -506,22 +544,30 @@ module m8085_cpu (
                             fetch_pending <= 1'b0;
                             bus_rd <= 1'b0;
                             if (ex_backward_redirect && loop_buf_hit) begin
-                                if_buf0 <= loop_buf0;
-                                if_buf1 <= loop_buf1;
-                                if_buf2 <= loop_buf2;
-                                if_buf3 <= loop_buf3;
-                                if_buf4 <= loop_buf4;
-                                if_buf5 <= loop_buf5;
-                                if_count <= loop_buf_count;
-                                if_fetch_addr <= next_pc + {14'h0000, loop_buf_count};
-                                loop_buf_capture <= (loop_buf_count != 3'd6);
+                                if_buf0 <= loop_buf_hit0 ? loop0_buf0 : loop1_buf0;
+                                if_buf1 <= loop_buf_hit0 ? loop0_buf1 : loop1_buf1;
+                                if_buf2 <= loop_buf_hit0 ? loop0_buf2 : loop1_buf2;
+                                if_buf3 <= loop_buf_hit0 ? loop0_buf3 : loop1_buf3;
+                                if_buf4 <= loop_buf_hit0 ? loop0_buf4 : loop1_buf4;
+                                if_buf5 <= loop_buf_hit0 ? loop0_buf5 : loop1_buf5;
+                                if_count <= loop_buf_hit_count;
+                                if_fetch_addr <= next_pc + {14'h0000, loop_buf_hit_count};
+                                loop_buf_capture <= (loop_buf_hit_count != 3'd6);
+                                loop_buf_capture_way <= loop_buf_hit_way;
                             end else begin
                                 if_count <= 3'd0;
                                 if_fetch_addr <= next_pc;
                                 loop_buf_capture <= ex_backward_redirect;
                                 if (ex_backward_redirect) begin
-                                    loop_buf_tag <= next_pc;
-                                    loop_buf_count <= 3'd0;
+                                    loop_buf_capture_way <= loop_buf_victim_way;
+                                    loop_buf_victim_way <= ~loop_buf_victim_way;
+                                    if (!loop_buf_victim_way) begin
+                                        loop_tag0 <= next_pc;
+                                        loop_count0 <= 3'd0;
+                                    end else begin
+                                        loop_tag1 <= next_pc;
+                                        loop_count1 <= 3'd0;
+                                    end
                                 end
                             end
                         end
