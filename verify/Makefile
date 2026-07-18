@@ -32,7 +32,31 @@ compare: test_hp test_ref
 	@echo "=== Comparison Complete ==="
 	@echo "Check cycle counts above to see HP speedup"
 
+# ════════════════════════════════════════════════════════════════════
+# Real software benchmarks (bubble sort, division, binary search, etc.)
+# ════════════════════════════════════════════════════════════════════
+
+# Benchmark HP core
+bench_hp: benchmark_tb.vvp
+	$(VVP) $<
+
+benchmark_tb.vvp: benchmark_tb.v $(HP_CORE) $(SIM)
+	$(IVERILOG) -g2012 -o $@ $^
+
+# Benchmark FSM core
+bench_ref: benchmark_fsm_tb.vvp
+	$(VVP) $<
+
+benchmark_fsm_tb.vvp: benchmark_fsm_tb.v $(REF_CORE) $(SIM)
+	$(IVERILOG) -g2012 -o $@ $^
+
+# Run both benchmarks
+bench: bench_hp bench_ref
+	@echo ""
+	@echo "=== Benchmark Comparison Complete ==="
+	@echo "Compare cycle counts above to see realistic HP speedup"
+
 clean:
 	rm -f *.vvp *.vcd
 
-.PHONY: all test_hp test_ref compare clean
+.PHONY: all test_hp test_ref compare bench_hp bench_ref bench clean
