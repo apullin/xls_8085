@@ -445,20 +445,33 @@ module j8085_cpu (
     reg        wb_writes_flags;
     reg [6:0]  wb_flags;
 
+    // ── POP completion forwarding ───────────────────────────
+    // When POP completes on the same cycle ID→EX transfers, the register
+    // file hasn't updated yet (NBA). Forward the POP result directly.
+    wire        pop_completing = ex_valid && ex_completing && ex_is_pop && ex_bus_ready;
+    wire [2:0]  pop_hi_dst = (ex_rp_sel == 2'b11) ? 3'd7 : {1'b0, ex_rp_sel, 1'b0};
+    wire [2:0]  pop_lo_dst = {1'b0, ex_rp_sel, 1'b1};
+    wire        pop_fwd_hi = pop_completing && (pop_hi_dst == dec_src_sel);
+    wire        pop_fwd_lo = pop_completing && (ex_rp_sel != 2'b11) && (pop_lo_dst == dec_src_sel);
+    wire        pop_fwd_a  = pop_completing && (ex_rp_sel == 2'b11);  // POP PSW writes A
+
     // ── Forwarding muxes (EX → ID, with WB fallback) ───
-    // Priority: EX (current cycle) > WB (previous cycle) > register file
+    // Priority: EX single-cycle > POP completion > WB (previous) > register file
     wire fwd_src_ex = ex_valid && ex_writes_reg && (ex_dst_sel == dec_src_sel);
     wire fwd_src_wb = wb_valid && (wb_dst_sel == dec_src_sel);
     wire fwd_a_ex   = ex_valid && ex_writes_reg && (ex_dst_sel == 3'd7);
     wire fwd_a_wb   = wb_valid && (wb_dst_sel == 3'd7);
 
     // Source operand with forwarding
-    wire [7:0] id_src_data = fwd_src_ex ? ex_result :
-                             fwd_src_wb ? wb_result :
+    wire [7:0] id_src_data = fwd_src_ex    ? ex_result :
+                             pop_fwd_hi    ? bus_data_in :
+                             pop_fwd_lo    ? ex_stack_lo :
+                             fwd_src_wb    ? wb_result :
                              reg_read(dec_src_sel);
     // Accumulator with forwarding
-    wire [7:0] id_fwd_a    = fwd_a_ex ? ex_result :
-                              fwd_a_wb ? wb_result :
+    wire [7:0] id_fwd_a    = fwd_a_ex  ? ex_result :
+                              pop_fwd_a ? bus_data_in :
+                              fwd_a_wb  ? wb_result :
                               r_a;
     // Operand A (accumulator path)
     wire [7:0] id_operand_a = dec_alu_use_a ? id_fwd_a : 8'h00;
@@ -1095,6 +1108,11 @@ module j8085_cpu (
                                                         ex_stack_lo[0]};                 // CY
                                         end
                                     endcase
+                                    // WB bypass for POP: capture high register write
+                                    wb_valid <= 1'b1;
+                                    wb_dst_sel <= (ex_rp_sel == 2'b11) ? 3'd7 :  // PSW -> A
+                                                  {1'b0, ex_rp_sel, 1'b0};       // B/D/H
+                                    wb_result <= bus_data_in;
                                     r_sp <= r_sp + 16'd2;
                                     ex_valid <= 1'b0;
                                     ex_phase <= 2'd0;
