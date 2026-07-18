@@ -106,6 +106,9 @@ module m8085_cpu (
     reg [7:0]  ex_imm1;
     reg [7:0]  ex_imm2;
     reg [3:0]  ex_phase;
+    reg        ex_fuse_dec_branch;
+    reg        ex_fuse_dec_conditional;
+    reg [2:0]  ex_fuse_dec_sel;
 
     reg [7:0]  mem_rd_buf;
     reg [7:0]  stk_lo_buf;
@@ -191,6 +194,10 @@ module m8085_cpu (
     wire        core_io_wr      = core_out[0];
 
     wire if_have_full_inst = (if_count != 0) && (if_count >= {1'b0, if_inst_len});
+    wire if_fuse_dec_branch = (if_count >= 3'd4) &&
+                              ((if_buf0 & 8'hC7) == 8'h05) &&
+                              (if_buf0[5:3] != 3'b110) &&
+                              ((if_buf1 == 8'hC2) || (if_buf1 == 8'hC3));
 
     wire ex_needs_first_read = ex_needs_hl_read | ex_needs_bc_read | ex_needs_de_read |
                                ex_needs_direct_read | ex_needs_stack_read;
@@ -215,6 +222,40 @@ module m8085_cpu (
     wire ex_backward_redirect = ex_pc_redirect && (next_pc < ex_pc);
     wire loop_buf_hit = (loop_buf_count != 3'd0) && (loop_buf_tag == next_pc);
     wire unused_inputs = int_req ^ int_vector[0] ^ int_is_trap;
+
+    function automatic parity_even;
+        input [7:0] value;
+        begin
+            parity_even = ~^value;
+        end
+    endfunction
+
+    reg [7:0] fuse_dec_value;
+    always @(*) begin
+        case (ex_fuse_dec_sel)
+            3'd0: fuse_dec_value = r_b;
+            3'd1: fuse_dec_value = r_c;
+            3'd2: fuse_dec_value = r_d;
+            3'd3: fuse_dec_value = r_e;
+            3'd4: fuse_dec_value = r_h;
+            3'd5: fuse_dec_value = r_l;
+            default: fuse_dec_value = r_a;
+        endcase
+    end
+
+    wire [7:0] fuse_dec_result = fuse_dec_value - 8'd1;
+    wire [6:0] fuse_dec_flags = {
+        r_flags[6],
+        r_flags[5],
+        fuse_dec_result[7],
+        (fuse_dec_result == 8'h00),
+        (fuse_dec_value[3:0] == 4'h0),
+        parity_even(fuse_dec_result),
+        r_flags[0]
+    };
+    wire [15:0] fuse_dec_branch_target = {ex_imm2, ex_imm1};
+    wire        fuse_dec_take = ex_fuse_dec_conditional ? !fuse_dec_flags[3] : 1'b1;
+    wire        fuse_dec_backward = fuse_dec_take && (fuse_dec_branch_target < ex_pc);
 
     assign stack_wr_addr = r_stack_wr_addr;
     assign stack_wr_data_lo = r_stack_wr_data_lo;
@@ -335,6 +376,9 @@ module m8085_cpu (
             ex_imm1 <= 8'h00;
             ex_imm2 <= 8'h00;
             ex_phase <= EX_START;
+            ex_fuse_dec_branch <= 1'b0;
+            ex_fuse_dec_conditional <= 1'b0;
+            ex_fuse_dec_sel <= 3'd0;
 
             mem_rd_buf <= 8'h00;
             stk_lo_buf <= 8'h00;
@@ -450,78 +494,126 @@ module m8085_cpu (
                     end
 
                     EX_EXECUTE: begin
-                        r_b <= next_b;
-                        r_c <= next_c;
-                        r_d <= next_d;
-                        r_e <= next_e;
-                        r_h <= next_h;
-                        r_l <= next_l;
-                        r_a <= next_a;
-                        r_sp <= next_sp;
-                        r_pc <= next_pc;
-                        r_flags <= next_flags;
-                        r_halted <= next_halted;
-                        r_inte <= next_inte;
-                        r_mask_55 <= next_mask_55;
-                        r_mask_65 <= next_mask_65;
-                        r_mask_75 <= next_mask_75;
-                        r_rst75_pending <= next_rst75_pending;
-                        r_sod_latch <= next_sod_latch;
+                        if (ex_fuse_dec_branch) begin
+                            r_flags <= fuse_dec_flags;
+                            r_pc <= fuse_dec_take ? fuse_dec_branch_target : ex_next_pc;
+                            case (ex_fuse_dec_sel)
+                                3'd0: r_b <= fuse_dec_result;
+                                3'd1: r_c <= fuse_dec_result;
+                                3'd2: r_d <= fuse_dec_result;
+                                3'd3: r_e <= fuse_dec_result;
+                                3'd4: r_h <= fuse_dec_result;
+                                3'd5: r_l <= fuse_dec_result;
+                                default: r_a <= fuse_dec_result;
+                            endcase
 
-                        if (core_io_wr) begin
-                            r_io_port <= core_io_port;
-                            r_io_data_out <= core_io_data;
-                            r_io_wr <= 1'b1;
-                            if (core_io_port == PORT_ROM_BANK)
-                                rom_bank <= core_io_data;
-                            else if (core_io_port == PORT_RAM_BANK)
-                                ram_bank <= core_io_data[2:0];
-                        end
-
-                        if (ex_pc_redirect) begin
-                            if_buf0 <= 8'h00;
-                            if_buf1 <= 8'h00;
-                            if_buf2 <= 8'h00;
-                            if_buf3 <= 8'h00;
-                            if_consume_pc <= next_pc;
-                            fetch_req_active <= 1'b0;
-                            fetch_pending <= 1'b0;
-                            bus_rd <= 1'b0;
-                            if (ex_backward_redirect && loop_buf_hit) begin
-                                if_buf0 <= loop_buf0;
-                                if_buf1 <= loop_buf1;
-                                if_buf2 <= loop_buf2;
-                                if_buf3 <= loop_buf3;
-                                if_count <= loop_buf_count;
-                                if_fetch_addr <= next_pc + {14'h0000, loop_buf_count};
-                                loop_buf_capture <= (loop_buf_count != 3'd4);
-                            end else begin
-                                if_count <= 3'd0;
-                                if_fetch_addr <= next_pc;
-                                loop_buf_capture <= ex_backward_redirect;
-                                if (ex_backward_redirect) begin
-                                    loop_buf_tag <= next_pc;
-                                    loop_buf_count <= 3'd0;
+                            if (fuse_dec_take) begin
+                                if_buf0 <= 8'h00;
+                                if_buf1 <= 8'h00;
+                                if_buf2 <= 8'h00;
+                                if_buf3 <= 8'h00;
+                                if_consume_pc <= fuse_dec_branch_target;
+                                fetch_req_active <= 1'b0;
+                                fetch_pending <= 1'b0;
+                                bus_rd <= 1'b0;
+                                if (fuse_dec_backward &&
+                                    (loop_buf_count != 3'd0) &&
+                                    (loop_buf_tag == fuse_dec_branch_target)) begin
+                                    if_buf0 <= loop_buf0;
+                                    if_buf1 <= loop_buf1;
+                                    if_buf2 <= loop_buf2;
+                                    if_buf3 <= loop_buf3;
+                                    if_count <= loop_buf_count;
+                                    if_fetch_addr <= fuse_dec_branch_target + {14'h0000, loop_buf_count};
+                                    loop_buf_capture <= (loop_buf_count != 3'd4);
+                                end else begin
+                                    if_count <= 3'd0;
+                                    if_fetch_addr <= fuse_dec_branch_target;
+                                    loop_buf_capture <= fuse_dec_backward;
+                                    if (fuse_dec_backward) begin
+                                        loop_buf_tag <= fuse_dec_branch_target;
+                                        loop_buf_count <= 3'd0;
+                                    end
                                 end
                             end
-                        end
 
-                        if (core_stack_wr) begin
-                            r_stack_wr_addr <= core_stack_addr;
-                            r_stack_wr_data_lo <= core_stack_lo;
-                            r_stack_wr_data_hi <= core_stack_hi;
-                            r_stack_wr <= 1'b1;
-                            ex_phase <= EX_STACK_WR_HOLD;
-                        end else if (core_mem_wr) begin
-                            bus_addr <= core_mem_addr;
-                            bus_data_out <= core_mem_data;
-                            bus_wr <= 1'b1;
-                            pending_second_mem_wr <= ex_is_double_mem_write;
-                            pending_second_mem_data <= next_h;
-                            ex_phase <= EX_MEM_WR1_HOLD;
-                        end else begin
                             ex_valid <= 1'b0;
                             ex_phase <= EX_START;
+                            ex_fuse_dec_branch <= 1'b0;
+                        end else begin
+                            r_b <= next_b;
+                            r_c <= next_c;
+                            r_d <= next_d;
+                            r_e <= next_e;
+                            r_h <= next_h;
+                            r_l <= next_l;
+                            r_a <= next_a;
+                            r_sp <= next_sp;
+                            r_pc <= next_pc;
+                            r_flags <= next_flags;
+                            r_halted <= next_halted;
+                            r_inte <= next_inte;
+                            r_mask_55 <= next_mask_55;
+                            r_mask_65 <= next_mask_65;
+                            r_mask_75 <= next_mask_75;
+                            r_rst75_pending <= next_rst75_pending;
+                            r_sod_latch <= next_sod_latch;
+
+                            if (core_io_wr) begin
+                                r_io_port <= core_io_port;
+                                r_io_data_out <= core_io_data;
+                                r_io_wr <= 1'b1;
+                                if (core_io_port == PORT_ROM_BANK)
+                                    rom_bank <= core_io_data;
+                                else if (core_io_port == PORT_RAM_BANK)
+                                    ram_bank <= core_io_data[2:0];
+                            end
+
+                            if (ex_pc_redirect) begin
+                                if_buf0 <= 8'h00;
+                                if_buf1 <= 8'h00;
+                                if_buf2 <= 8'h00;
+                                if_buf3 <= 8'h00;
+                                if_consume_pc <= next_pc;
+                                fetch_req_active <= 1'b0;
+                                fetch_pending <= 1'b0;
+                                bus_rd <= 1'b0;
+                                if (ex_backward_redirect && loop_buf_hit) begin
+                                    if_buf0 <= loop_buf0;
+                                    if_buf1 <= loop_buf1;
+                                    if_buf2 <= loop_buf2;
+                                    if_buf3 <= loop_buf3;
+                                    if_count <= loop_buf_count;
+                                    if_fetch_addr <= next_pc + {14'h0000, loop_buf_count};
+                                    loop_buf_capture <= (loop_buf_count != 3'd4);
+                                end else begin
+                                    if_count <= 3'd0;
+                                    if_fetch_addr <= next_pc;
+                                    loop_buf_capture <= ex_backward_redirect;
+                                    if (ex_backward_redirect) begin
+                                        loop_buf_tag <= next_pc;
+                                        loop_buf_count <= 3'd0;
+                                    end
+                                end
+                            end
+
+                            if (core_stack_wr) begin
+                                r_stack_wr_addr <= core_stack_addr;
+                                r_stack_wr_data_lo <= core_stack_lo;
+                                r_stack_wr_data_hi <= core_stack_hi;
+                                r_stack_wr <= 1'b1;
+                                ex_phase <= EX_STACK_WR_HOLD;
+                            end else if (core_mem_wr) begin
+                                bus_addr <= core_mem_addr;
+                                bus_data_out <= core_mem_data;
+                                bus_wr <= 1'b1;
+                                pending_second_mem_wr <= ex_is_double_mem_write;
+                                pending_second_mem_data <= next_h;
+                                ex_phase <= EX_MEM_WR1_HOLD;
+                            end else begin
+                                ex_valid <= 1'b0;
+                                ex_phase <= EX_START;
+                            end
                         end
                     end
 
@@ -563,41 +655,61 @@ module m8085_cpu (
                 !bus_ready && if_have_full_inst) begin
                 ex_valid <= 1'b1;
                 ex_pc <= if_consume_pc;
-                ex_next_pc <= if_consume_pc + {14'h0000, if_inst_len};
                 ex_opcode <= if_buf0;
-                ex_imm1 <= if_buf1;
-                ex_imm2 <= if_buf2;
-                ex_phase <= EX_START;
                 mem_rd_buf <= 8'h00;
                 stk_lo_buf <= 8'h00;
                 stk_hi_buf <= 8'h00;
                 io_rd_buf <= 8'h00;
                 pending_second_mem_wr <= 1'b0;
+                ex_fuse_dec_branch <= 1'b0;
+                ex_fuse_dec_conditional <= 1'b0;
+                ex_fuse_dec_sel <= 3'd0;
 
-                case (if_inst_len)
-                    2'd1: begin
-                        if_buf0 <= if_buf1;
-                        if_buf1 <= if_buf2;
-                        if_buf2 <= if_buf3;
-                        if_buf3 <= 8'h00;
-                        if_count <= if_count - 3'd1;
-                    end
-                    2'd2: begin
-                        if_buf0 <= if_buf2;
-                        if_buf1 <= if_buf3;
-                        if_buf2 <= 8'h00;
-                        if_buf3 <= 8'h00;
-                        if_count <= if_count - 3'd2;
-                    end
-                    default: begin
-                        if_buf0 <= if_buf3;
-                        if_buf1 <= 8'h00;
-                        if_buf2 <= 8'h00;
-                        if_buf3 <= 8'h00;
-                        if_count <= if_count - 3'd3;
-                    end
-                endcase
-                if_consume_pc <= if_consume_pc + {14'h0000, if_inst_len};
+                if (if_fuse_dec_branch) begin
+                    ex_next_pc <= if_consume_pc + 16'd4;
+                    ex_imm1 <= if_buf2;
+                    ex_imm2 <= if_buf3;
+                    ex_phase <= EX_EXECUTE;
+                    ex_fuse_dec_branch <= 1'b1;
+                    ex_fuse_dec_conditional <= (if_buf1 == 8'hC2);
+                    ex_fuse_dec_sel <= if_buf0[5:3];
+                    if_buf0 <= 8'h00;
+                    if_buf1 <= 8'h00;
+                    if_buf2 <= 8'h00;
+                    if_buf3 <= 8'h00;
+                    if_count <= if_count - 3'd4;
+                    if_consume_pc <= if_consume_pc + 16'd4;
+                end else begin
+                    ex_next_pc <= if_consume_pc + {14'h0000, if_inst_len};
+                    ex_imm1 <= if_buf1;
+                    ex_imm2 <= if_buf2;
+                    ex_phase <= EX_START;
+
+                    case (if_inst_len)
+                        2'd1: begin
+                            if_buf0 <= if_buf1;
+                            if_buf1 <= if_buf2;
+                            if_buf2 <= if_buf3;
+                            if_buf3 <= 8'h00;
+                            if_count <= if_count - 3'd1;
+                        end
+                        2'd2: begin
+                            if_buf0 <= if_buf2;
+                            if_buf1 <= if_buf3;
+                            if_buf2 <= 8'h00;
+                            if_buf3 <= 8'h00;
+                            if_count <= if_count - 3'd2;
+                        end
+                        default: begin
+                            if_buf0 <= if_buf3;
+                            if_buf1 <= 8'h00;
+                            if_buf2 <= 8'h00;
+                            if_buf3 <= 8'h00;
+                            if_count <= if_count - 3'd3;
+                        end
+                    endcase
+                    if_consume_pc <= if_consume_pc + {14'h0000, if_inst_len};
+                end
             end
 
             if (!r_halted && !ex_valid && !fetch_req_active && !fetch_pending &&
