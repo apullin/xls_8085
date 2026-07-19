@@ -1,6 +1,6 @@
 # Intel 8085 CPU Cores
 
-Two complete [Intel 8085A](https://en.wikipedia.org/wiki/Intel_8085) CPU implementations in Verilog, targeting the [iCE40 UP5K](https://www.latticesemi.com/Products/FPGAandCPLD/iCE40UltraPlus) FPGA.
+Three [Intel 8085A](https://en.wikipedia.org/wiki/Intel_8085) CPU experiments in Verilog. The original system targets the [iCE40 UP5K](https://www.latticesemi.com/Products/FPGAandCPLD/iCE40UltraPlus); core-performance work is also measured on ECP5 and AMD Kria K26 so UP5K routing does not dictate every architectural decision.
 
 ## Project Vision
 
@@ -71,13 +71,15 @@ An experimental 3-stage pipelined reimplementation for throughput work. It is bi
 
 ### m8085 -- Clean-Sheet Performance Core (`m8085/`)
 
-The next blank-page core. This line starts from stricter timing-oriented rules than `n8085`: registered stage boundaries, no same-cycle EX-to-ID forwarding, no same-cycle memory-result forwarding, and explicit stalls first. The current revision now runs the full ISA, including the undocumented instruction set exercised in this repo, by pairing a 7-byte buffered frontend with the mature XLS-derived execute semantics and a tiny loop-target restart buffer for hot backward branches. That wider window is deliberate: it is large enough to cover the short branch-heavy loop bodies that dominate a lot of 8080/8085 code, so the core can keep more useful bytes resident across loop restarts instead of immediately re-fetching them.
+The latest performance experiment. Despite the original clean-sheet intent, the current revision is a serialized buffered frontend around the mature XLS-derived combinational execute block; `m8085_alu.v` and `m8085_decode.v` are not currently instantiated. It runs the full tested ISA and uses a 7-byte instruction buffer plus a tiny loop-target restart buffer. This honest baseline is now the starting point for timing-driven refactoring rather than a finished pipeline.
 
 - Same top-level CPU interface as the other cores
 - Binary-compatibility target, not cycle-accuracy target
 - `DESIGN_SPEC.md` captures the architectural constraints and phase plan
 - Full compare coverage currently passes the repo's broad architectural suite, including the undocumented opcodes already covered by `i8085`
 - Still measured as a distinct core: `make test-m8085`, `make test-m8085-compare`, `make bench-m8085`, `make synth-m8085`, `make perf-summary-m8085`
+- `doc/PERFORMANCE_PROFILE.md` records where the current benchmark cycles go;
+  `doc/COMPATIBILITY_GAPS.md` records behavior not covered by that score
 
 ```bash
 make test-m8085
@@ -216,11 +218,19 @@ make synth-summary
 make perf-summary
 ```
 
+Those commands run a fresh timing-driven UP5K implementation. See
+[`PERFORMANCE_METHOD.md`](PERFORMANCE_METHOD.md) for ECP5 seed sweeps, remote
+K26/Vivado runs, result manifests, and why simulator throughput cannot predict
+FPGA Fmax. `doc/SYNTHESIS_BASELINES.md` records the first routed comparison
+across UP5K, ECP5, Nexus, and K26.
+
 ## Repository Structure
 
 ```
 i8085/          FSM-based CPU core (active)
 n8085/          Experimental throughput CPU core + testbenches (active)
+m8085/          Current buffered performance experiment
+scripts/synth/  Reproducible multi-target place-and-route flows
 shared/         Memory subsystem (SPI cache, memory controller)
 mcu/            MCU system integration (i8085sg, i8085sv, peripherals)
 test/           System-level testbenches (blinky, timing)
