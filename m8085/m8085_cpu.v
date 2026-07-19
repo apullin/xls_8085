@@ -168,7 +168,7 @@ module m8085_cpu (
     wire [7:0]  next_l      = core_out[137:130];
     wire [7:0]  next_a      = core_out[129:122];
     wire [15:0] next_sp     = core_out[121:106];
-    wire [15:0] next_pc     = core_out[105:90];
+    wire [15:0] next_pc_unused = core_out[105:90];
     wire [6:0]  next_flags  = core_out[89:83];
     wire        next_halted = core_out[82];
     wire        next_inte   = core_out[81];
@@ -214,9 +214,51 @@ module m8085_cpu (
                                16'h0000;
 
     wire ex_is_double_mem_write = (ex_opcode == 8'h22) || (ex_opcode == 8'hD9);
-    wire ex_pc_redirect = (next_pc != ex_next_pc);
-    wire ex_backward_redirect = ex_pc_redirect && (next_pc < ex_pc);
-    wire loop_buf_hit = (loop_buf_count != 3'd0) && (loop_buf_tag == next_pc);
+
+    // Keep control-flow resolution local.  The XLS-derived execute block also
+    // calculates PC, but comparing its wide result against ex_next_pc puts its
+    // full condition/PC mux cone in front of every frontend flush and refill.
+    reg ex_cond_met;
+    always @(*) begin
+        case (ex_opcode[5:3])
+            3'b000: ex_cond_met = ~r_flags[3]; // NZ
+            3'b001: ex_cond_met =  r_flags[3]; // Z
+            3'b010: ex_cond_met = ~r_flags[0]; // NC
+            3'b011: ex_cond_met =  r_flags[0]; // C
+            3'b100: ex_cond_met = ~r_flags[1]; // PO
+            3'b101: ex_cond_met =  r_flags[1]; // PE
+            3'b110: ex_cond_met = ~r_flags[4]; // P
+            default: ex_cond_met = r_flags[4]; // M
+        endcase
+    end
+
+    wire ex_is_jmp  = (ex_opcode == 8'hC3);
+    wire ex_is_jcc  = (ex_opcode[7:6] == 2'b11) && (ex_opcode[2:0] == 3'b010);
+    wire ex_is_call = (ex_opcode == 8'hCD);
+    wire ex_is_ccc  = (ex_opcode[7:6] == 2'b11) && (ex_opcode[2:0] == 3'b100);
+    wire ex_is_ret  = (ex_opcode == 8'hC9);
+    wire ex_is_rcc  = (ex_opcode[7:6] == 2'b11) && (ex_opcode[2:0] == 3'b000);
+    wire ex_is_rst  = (ex_opcode[7:6] == 2'b11) && (ex_opcode[2:0] == 3'b111);
+    wire ex_is_pchl = (ex_opcode == 8'hE9);
+    wire ex_is_rstv = (ex_opcode == 8'hCB);
+    wire ex_is_jnx5 = (ex_opcode == 8'hDD);
+    wire ex_is_jx5  = (ex_opcode == 8'hFD);
+
+    wire ex_pc_redirect = ex_is_jmp || ex_is_call || ex_is_ret || ex_is_rst ||
+                          ex_is_pchl || (ex_is_jcc && ex_cond_met) ||
+                          (ex_is_ccc && ex_cond_met) || (ex_is_rcc && ex_cond_met) ||
+                          (ex_is_rstv && r_flags[6]) ||
+                          (ex_is_jnx5 && !r_flags[5]) || (ex_is_jx5 && r_flags[5]);
+    wire [15:0] ex_redirect_pc =
+        (ex_is_jmp || ex_is_jcc || ex_is_call || ex_is_ccc ||
+         ex_is_jnx5 || ex_is_jx5) ? direct_addr :
+        (ex_is_ret || ex_is_rcc) ? {stk_hi_buf, stk_lo_buf} :
+        ex_is_rst ? {10'b0, ex_opcode[5:3], 3'b0} :
+        ex_is_pchl ? hl :
+        16'h0040;
+    wire [15:0] ex_resolved_pc = ex_pc_redirect ? ex_redirect_pc : ex_next_pc;
+    wire ex_backward_redirect = ex_pc_redirect && (ex_redirect_pc < ex_pc);
+    wire loop_buf_hit = (loop_buf_count != 3'd0) && (loop_buf_tag == ex_redirect_pc);
     wire unused_inputs = int_req ^ int_vector[0] ^ int_is_trap;
 
     assign stack_wr_addr = r_stack_wr_addr;
@@ -473,7 +515,7 @@ module m8085_cpu (
                         r_l <= next_l;
                         r_a <= next_a;
                         r_sp <= next_sp;
-                        r_pc <= next_pc;
+                        r_pc <= ex_resolved_pc;
                         r_flags <= next_flags;
                         r_halted <= next_halted;
                         r_inte <= next_inte;
@@ -501,7 +543,7 @@ module m8085_cpu (
                             if_buf4 <= 8'h00;
                             if_buf5 <= 8'h00;
                             if_buf6 <= 8'h00;
-                            if_consume_pc <= next_pc;
+                            if_consume_pc <= ex_redirect_pc;
                             fetch_req_active <= 1'b0;
                             fetch_pending <= 1'b0;
                             bus_rd <= 1'b0;
@@ -514,14 +556,14 @@ module m8085_cpu (
                                 if_buf5 <= loop_buf5;
                                 if_buf6 <= loop_buf6;
                                 if_count <= loop_buf_count;
-                                if_fetch_addr <= next_pc + {14'h0000, loop_buf_count};
+                                if_fetch_addr <= ex_redirect_pc + {14'h0000, loop_buf_count};
                                 loop_buf_capture <= (loop_buf_count != 3'd7);
                             end else begin
                                 if_count <= 3'd0;
-                                if_fetch_addr <= next_pc;
+                                if_fetch_addr <= ex_redirect_pc;
                                 loop_buf_capture <= ex_backward_redirect;
                                 if (ex_backward_redirect) begin
-                                    loop_buf_tag <= next_pc;
+                                    loop_buf_tag <= ex_redirect_pc;
                                     loop_buf_count <= 3'd0;
                                 end
                             end
