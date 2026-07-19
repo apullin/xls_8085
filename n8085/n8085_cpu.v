@@ -412,6 +412,8 @@ module n8085_cpu (
                                (fetch_pc - {13'd0, ibuf_count} - {15'd0, fetch_pending});
 
     // ALU instance
+    localparam [3:0] ALU_DAA = 4'd14;
+
     wire [7:0]  alu_result;
     wire [6:0]  alu_flags_out;
 
@@ -426,6 +428,7 @@ module n8085_cpu (
 
     // EX result mux (CMA uses operand_a which was forwarded in ID stage)
     wire [7:0] ex_result = ex_is_cma ? ~ex_operand_a : alu_result;
+    wire       ex_is_daa = ex_valid && (ex_alu_op == ALU_DAA);
 
     // Flag result with masking
     wire [6:0] ex_flags_masked;
@@ -461,11 +464,18 @@ module n8085_cpu (
     reg        wb_writes_flags;
     reg [6:0]  wb_flags;
 
+    wire ex_id_result_ready = ex_valid && ex_writes_reg
+                              && !ex_is_daa
+                              && (!ex_is_multicycle || ex_completing);
+    wire ex_wb_flags_ready = ex_valid && ex_writes_flags
+                             && (!ex_is_multicycle || ex_completing);
+    wire ex_id_flags_ready = ex_wb_flags_ready && !ex_is_daa;
+
     // ── Forwarding muxes (EX → ID, with WB fallback) ───
     // Priority: EX (current cycle) > WB (previous cycle) > register file
-    wire fwd_src_ex = ex_valid && ex_writes_reg && (ex_dst_sel == dec_src_sel);
+    wire fwd_src_ex = ex_id_result_ready && (ex_dst_sel == dec_src_sel);
     wire fwd_src_wb = wb_valid && (wb_dst_sel == dec_src_sel);
-    wire fwd_a_ex   = ex_valid && ex_writes_reg && (ex_dst_sel == 3'd7);
+    wire fwd_a_ex   = ex_id_result_ready && (ex_dst_sel == 3'd7);
     wire fwd_a_wb   = wb_valid && (wb_dst_sel == 3'd7);
 
     // Source operand with forwarding
@@ -482,24 +492,22 @@ module n8085_cpu (
     wire [7:0] id_operand_b = dec_alu_use_imm ? id_byte2 : id_src_data;
 
     // ── Flag forwarding (EX → ID) for branch condition evaluation ──
-    wire ex_flags_ready = ex_valid && ex_writes_flags
-                          && (!ex_is_multicycle || ex_completing);
-    wire [6:0] id_fwd_flags = ex_flags_ready ? ex_flags_masked :
+    wire [6:0] id_fwd_flags = ex_id_flags_ready ? ex_flags_masked :
                                wb_writes_flags ? wb_flags :
                                r_flags;
 
     // ── Register forwarding for address computation ──────
-    wire [7:0] id_fwd_b = (ex_valid && ex_writes_reg && ex_dst_sel == 3'd0) ? ex_result :
+    wire [7:0] id_fwd_b = (ex_id_result_ready && ex_dst_sel == 3'd0) ? ex_result :
                            (wb_valid && wb_dst_sel == 3'd0) ? wb_result : r_b;
-    wire [7:0] id_fwd_c = (ex_valid && ex_writes_reg && ex_dst_sel == 3'd1) ? ex_result :
+    wire [7:0] id_fwd_c = (ex_id_result_ready && ex_dst_sel == 3'd1) ? ex_result :
                            (wb_valid && wb_dst_sel == 3'd1) ? wb_result : r_c;
-    wire [7:0] id_fwd_d = (ex_valid && ex_writes_reg && ex_dst_sel == 3'd2) ? ex_result :
+    wire [7:0] id_fwd_d = (ex_id_result_ready && ex_dst_sel == 3'd2) ? ex_result :
                            (wb_valid && wb_dst_sel == 3'd2) ? wb_result : r_d;
-    wire [7:0] id_fwd_e = (ex_valid && ex_writes_reg && ex_dst_sel == 3'd3) ? ex_result :
+    wire [7:0] id_fwd_e = (ex_id_result_ready && ex_dst_sel == 3'd3) ? ex_result :
                            (wb_valid && wb_dst_sel == 3'd3) ? wb_result : r_e;
-    wire [7:0] id_fwd_h = (ex_valid && ex_writes_reg && ex_dst_sel == 3'd4) ? ex_result :
+    wire [7:0] id_fwd_h = (ex_id_result_ready && ex_dst_sel == 3'd4) ? ex_result :
                            (wb_valid && wb_dst_sel == 3'd4) ? wb_result : r_h;
-    wire [7:0] id_fwd_l = (ex_valid && ex_writes_reg && ex_dst_sel == 3'd5) ? ex_result :
+    wire [7:0] id_fwd_l = (ex_id_result_ready && ex_dst_sel == 3'd5) ? ex_result :
                            (wb_valid && wb_dst_sel == 3'd5) ? wb_result : r_l;
 
     // ── Memory address computation ──────────────────────
@@ -568,6 +576,8 @@ module n8085_cpu (
         // hold ID for one extra cycle and let the following instruction see
         // the updated registers/flags from the register file.
         if (ex_valid && ex_is_multicycle && (!ex_completing || ex_is_pop))
+            ex_stall = 1'b1;
+        if (ex_is_daa)
             ex_stall = 1'b1;
 
         // IF stalls if EX holds memory port
@@ -763,7 +773,7 @@ module n8085_cpu (
                 // Consumer entered ID — WB has been read, safe to clear
                 wb_valid <= 1'b0;
             end
-            if (ex_flags_ready) begin
+            if (ex_wb_flags_ready) begin
                 wb_writes_flags <= 1'b1;
                 wb_flags <= ex_flags_masked;
             end else if (ex_pop_wb_valid && ex_rp_sel == 2'b11) begin
